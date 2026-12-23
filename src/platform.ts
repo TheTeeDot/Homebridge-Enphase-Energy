@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { API, DynamicPlatformPlugin, Logging, MatterAccessory, PlatformConfig } from 'homebridge';
 
 import { Accessories, type Kind } from './accessories.js';
+import { BatteryEnergy } from './battery.js';
 import { type Config, parseConfig } from './config.js';
 import { EnergyCounter, isCounterState } from './counter.js';
 import { TokenSource } from './envoy/auth.js';
@@ -11,7 +12,17 @@ import { send } from './envoy/http.js';
 import { readJson, writeJson } from './files.js';
 import { PLUGIN_NAME } from './settings.js';
 
-const COUNTERS = ['gridImport', 'gridExport', 'solar'] as const;
+const KINDS = ['house', 'grid', 'solar', 'battery'] as const;
+const COUNTERS = ['house', 'gridImport', 'gridExport', 'solar', 'batteryCharge', 'batteryDischarge'] as const;
+/** The totals each device shows. */
+const TOTALS: Record<Kind, { imported?: CounterName; exported?: CounterName }> = {
+  house: { imported: 'house' },
+  grid: { imported: 'gridImport', exported: 'gridExport' },
+  solar: { exported: 'solar' },
+  battery: { imported: 'batteryCharge', exported: 'batteryDischarge' },
+};
+type CounterName = typeof COUNTERS[number];
+
 const MAX_WAIT = 5 * 60_000;
 /** Stop showing live power after this many failed readings in a row. */
 const STALE_AFTER = 3;
@@ -21,13 +32,15 @@ export class EnphaseEnergyPlatform implements DynamicPlatformPlugin {
   private readonly directory: string;
   private readonly counters = Object.fromEntries(
     COUNTERS.map((name) => [name, new EnergyCounter()]),
-  ) as Record<typeof COUNTERS[number], EnergyCounter>;
+  ) as Record<CounterName, EnergyCounter>;
+  private readonly batteryEnergy = new BatteryEnergy(this.counters.batteryCharge, this.counters.batteryDischarge);
 
   private config?: Config;
   private client?: EnvoyClient;
   private savedState = '';
   private lastError?: string;
-  private misses: Record<Kind, number> = { grid: 0, solar: 0 };
+  private misses: Record<Kind, number> = { house: 0, grid: 0, solar: 0, battery: 0 };
+  private batteryWarned = false;
   private failures = 0;
   private timer?: NodeJS.Timeout;
   private stopped = false;
@@ -42,7 +55,8 @@ export class EnphaseEnergyPlatform implements DynamicPlatformPlugin {
       return;
     }
     const tokens = new TokenSource(this.config, join(this.directory, 'token.json'), send);
-    this.client = new EnvoyClient(this.config.host, tokens, send, (info) => this.describe(info));
+    this.client = new EnvoyClient(this.config.host, tokens, send,
+      this.config.battery || this.config.house, (info) => this.describe(info));
 
     api.on('didFinishLaunching', () => {
       this.start().catch((error: Error) => log.error(`Could not start: ${error.message}`));
@@ -61,7 +75,7 @@ export class EnphaseEnergyPlatform implements DynamicPlatformPlugin {
   }
 
   private get kinds(): Kind[] {
-    return (['grid', 'solar'] as const).filter((kind) => this.config?.[kind]);
+    return KINDS.filter((kind) => this.config?.[kind]);
   }
 
   private async start(): Promise<void> {
@@ -116,19 +130,29 @@ export class EnphaseEnergyPlatform implements DynamicPlatformPlugin {
 
   private async publish(readings: Readings): Promise<void> {
     const now = Date.now();
-    const { grid, solar } = readings;
-    if (grid && this.config!.grid) {
+    const { grid, solar, battery } = readings;
+    // Every total is kept up to date, even for devices that are turned off, because the house needs them all.
+    if (grid) {
       this.counters.gridImport.update(`${grid.source}:import`, grid.importedWh, now);
       this.counters.gridExport.update(`${grid.source}:export`, grid.exportedWh, now);
     }
-    if (solar && this.config!.solar) {
+    if (solar) {
       this.counters.solar.update(solar.source, solar.producedWh, now);
     }
+    if (battery) {
+      this.batteryEnergy.update(battery.watts, now);
+      this.batteryWarned = false;
+    } else if ((battery === undefined || this.counters.batteryCharge.state) && (grid || solar)
+      && this.misses.battery >= STALE_AFTER && !this.batteryWarned && (this.config!.battery || this.config!.house)) {
+      this.log.warn('The batteries aren\'t answering, so house and battery power can\'t be shown for now.');
+      this.batteryWarned = true;
+    }
+    const house = this.house(readings, now);
     // Save first: after a crash, the totals must not be lower than what Apple Home has seen.
     await this.save();
 
     // Matter counts power going out as negative, so solar production is negative.
-    const watts = { grid: grid?.watts, solar: solar && -solar.watts };
+    const watts = { house, grid: grid?.watts, solar: solar && -solar.watts, battery: battery?.watts };
     for (const kind of this.kinds) {
       const value = watts[kind];
       this.misses[kind] = value === undefined ? this.misses[kind] + 1 : 0;
@@ -140,12 +164,28 @@ export class EnphaseEnergyPlatform implements DynamicPlatformPlugin {
     }
   }
 
+  /**
+   * What the house is using: everything that comes in from the grid, the panels and the batteries, less what goes out.
+   * The Envoy's own consumption figure isn't used. It counts battery charging as house use, and some firmware gets it wrong.
+   */
+  private house({ grid, solar, battery }: Readings, now: number): number | undefined {
+    // Leaving out batteries that didn't answer would be wrong by as much as they are moving.
+    if (!grid || !solar || battery === undefined || (battery === null && this.counters.batteryCharge.state)) {
+      return undefined;
+    }
+    const total = (name: CounterName) => this.counters[name].state?.total ?? 0;
+    const used = total('gridImport') - total('gridExport') + total('solar') + total('batteryDischarge') - total('batteryCharge');
+    this.counters.house.update('house', used, now);
+    // The readings are taken moments apart, so a sudden change can briefly add up to less than nothing.
+    return Math.max(0, grid.watts + solar.watts - (battery?.watts ?? 0));
+  }
+
   /** Does nothing until there has been at least one reading, now or in an earlier run. */
   private async show(kind: Kind, watts: number | null, at: number): Promise<void> {
-    const total = (name: typeof COUNTERS[number]) => this.counters[name].state?.total;
-    const exportedWh = total(kind === 'grid' ? 'gridExport' : 'solar');
-    const importedWh = kind === 'grid' ? total('gridImport') : undefined;
-    if (exportedWh === undefined || (kind === 'grid' && importedWh === undefined)) {
+    const { imported, exported } = TOTALS[kind];
+    const importedWh = imported && this.counters[imported].state?.total;
+    const exportedWh = exported && this.counters[exported].state?.total;
+    if ((imported && importedWh === undefined) || (exported && exportedWh === undefined)) {
       return;
     }
     await this.accessories.show(kind, { watts, importedWh, exportedWh, at });
@@ -169,8 +209,8 @@ export class EnphaseEnergyPlatform implements DynamicPlatformPlugin {
         this.log.warn(`The Envoy reports a problem with its ${meter.type} meter: ${meter.status}`);
       }
     }
-    if (this.config!.grid && !meters.some((meter) => meter.type === 'net-consumption' && meter.enabled)) {
-      this.log.warn('The Envoy has no grid meter (net-consumption) turned on, so the grid can\'t be shown.');
+    if ((this.config!.grid || this.config!.house) && !meters.some((meter) => meter.type === 'net-consumption' && meter.enabled)) {
+      this.log.warn('The Envoy has no grid meter (net-consumption) turned on, so house and grid power can\'t be shown.');
     }
     if (this.config!.solar && !meters.some((meter) => meter.type === 'production' && meter.enabled)) {
       this.log.info('No production meter is turned on, so solar uses the totals from the microinverters.');

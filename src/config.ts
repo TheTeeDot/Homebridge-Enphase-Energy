@@ -3,8 +3,10 @@ export interface Config {
   username?: string;
   password?: string;
   token?: string;
+  house: boolean;
   grid: boolean;
   solar: boolean;
+  battery: boolean;
   pollSeconds: number;
 }
 
@@ -25,8 +27,10 @@ export function parseConfig(raw: Record<string, unknown>): Config {
     // Not trimmed: a password may start or end with a space.
     password: typeof raw.password === 'string' && raw.password !== '' ? raw.password : undefined,
     token: text(raw.token)?.replace(/\s+/g, ''),
+    house: raw.house !== false,
     grid: raw.grid !== false,
     solar: raw.solar !== false,
+    battery: raw.battery !== false,
     pollSeconds: Number.isFinite(poll) ? Math.min(300, Math.max(15, poll)) : 30,
   };
 }

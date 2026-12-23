@@ -1,29 +1,29 @@
 # Homebridge Enphase Energy
 
-Shows your Enphase grid and solar energy in Apple Home's Energy view.
+Shows your house consumption, grid, solar and battery power from Enphase in Apple Home's Energy view.
 
 The plugin reads your Envoy (IQ Gateway) over your home network and publishes the readings through Matter, which is the only thing the Energy view reads.
 
 > [!NOTE]
-> **Early version.** It has been tested against sample Envoy data and inside Homebridge 2.6, but not yet with a real Envoy or in Apple Home.
+> **Early version.** Grid and solar have been seen working with a real Envoy and Apple Home. House and battery have only been tested against sample data so far.
 
 ## What you get
 
-| In Apple Home | Shows | Matter type |
+| In Apple Home | Power now | Energy totals |
 | --- | --- | --- |
-| **Grid** | Power now, energy imported and energy exported | Electrical meter, which Apple Home uses as the whole-home figure |
-| **Solar** | Power now and energy produced | Electrical sensor |
+| **House** | What the house is using. Apple Home shows this as **All Home** | Used |
+| **Grid** | Positive when importing, negative when exporting | Imported and exported |
+| **Solar** | Negative, because it is being produced | Produced |
+| **Battery** | Positive when charging, negative when discharging | Charged and discharged |
 
-Batteries are planned next.
-
-Matter counts power coming in as positive and power going out as negative. Solar production and grid export are therefore sent as negative power.
+Matter counts power coming in as positive and power going out as negative, which is where the signs come from. House is a Matter electrical meter and the others are electrical sensors, because Apple Home doesn't support Matter's own solar and battery types.
 
 ## What you need
 
 - Homebridge 2.5 or later, with Matter turned on for the bridge that runs this plugin
 - iOS 27 and a home hub on tvOS 27, or later
 - An Envoy on the same network
-- For the grid, a grid meter on the Envoy (`net-consumption`). Without a production meter, solar uses the totals from the microinverters.
+- For house and grid, a grid meter on the Envoy (`net-consumption`). Without a production meter, solar uses the totals from the microinverters.
 
 It can run beside another Enphase plugin.
 
@@ -33,8 +33,12 @@ In the Homebridge UI, open **Plugins**, search for `homebridge-enphase-energy` a
 
 1. In the Homebridge UI, open the plugin's settings. Enter your Envoy's address and your Enphase account, and save.
 2. Open the plugin's bridge settings, run it as a child bridge, and turn on **Matter** for it.
-3. Restart Homebridge. The log should list your Envoy's meters, then say that Grid and Solar were added.
+3. Restart Homebridge. The log should list your Envoy's meters, then say which devices were added.
 4. In Apple Home, choose **Add Accessory** and use the child bridge's **Matter** code.
+
+### Updating from 0.1
+
+The main meter changed from Grid to House. After updating, remove the plugin's bridge from Apple Home and add it again with its Matter code. Otherwise Apple Home may keep showing the old layout.
 
 ## Settings
 
@@ -44,8 +48,10 @@ In the Homebridge UI, open **Plugins**, search for `homebridge-enphase-energy` a
 | Enphase account email | `username` | | Used to get an access token |
 | Enphase account password | `password` | | |
 | Access token | `token` | | Use instead of the account. Get one from [entrez.enphaseenergy.com](https://entrez.enphaseenergy.com) |
+| Show house consumption | `house` | `true` | |
 | Show the grid | `grid` | `true` | |
 | Show solar | `solar` | `true` | |
+| Show batteries | `battery` | `true` | |
 | Seconds between readings | `pollSeconds` | `30` | 15 to 300 |
 
 ```json
@@ -66,8 +72,10 @@ Envoy firmware 7 and later needs a sign-in. If your Enphase account uses multi-f
 
 ## How energy is counted
 
-- Totals come from the Envoy's own meters, not from adding up live power.
-- They start at zero when you first run the plugin. Energy used while Homebridge is off is added when it comes back.
+- Grid and solar totals come from the Envoy's own meters.
+- Battery totals are an estimate, because the batteries have no energy meter. The plugin adds up their live power, so it misses anything that happens while Homebridge is off.
+- House consumption is grid import, plus solar, plus battery discharge, less grid export and battery charging. If the batteries don't answer, House goes blank until they do.
+- They start at zero when you first run the plugin. Grid and solar energy from while Homebridge is off is added when it comes back.
 - They never go down. A brief bad reading is ignored, and if the Envoy is replaced, counting carries on from the old total.
 - If the Envoy can't be reached, live power goes blank and the totals stay as they were.
 

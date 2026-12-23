@@ -7,6 +7,7 @@ const tokens = () => ({ get: vi.fn(async () => 'secret'), reject: vi.fn() });
 
 const metered = {
   '/info': info(true), '/ivp/meters': meters, '/ivp/meters/readings': readings, '/api/v1/production': production,
+  '/ivp/ensemble/power': { 'devices:': [{ serial_num: '1', real_power_mw: -532_000 }, { serial_num: '2', real_power_mw: -552_000 }] },
 };
 
 test('reads grid and solar from their meters', async () => {
@@ -87,4 +88,20 @@ test('a token is never sent over plain HTTP', async () => {
   };
   await expect(new EnvoyClient('envoy.local', source, send).read()).rejects.toThrow('secure connection');
   expect(source.get).not.toHaveBeenCalled();
+});
+
+test('adds the batteries together, with charging as positive', async () => {
+  expect((await new EnvoyClient('envoy.local', tokens(), fakeSend(metered)).read()).battery).toEqual({ watts: 1084 });
+  const discharging = { ...metered, '/ivp/ensemble/power': { devices: [{ real_power_mw: 700_000 }] } };
+  expect((await new EnvoyClient('envoy.local', tokens(), fakeSend(discharging)).read()).battery).toEqual({ watts: -700 });
+});
+
+test('no batteries is different from batteries that did not answer', async () => {
+  const read = async (reply: object | number) =>
+    (await new EnvoyClient('envoy.local', tokens(), fakeSend({ ...metered, '/ivp/ensemble/power': reply })).read());
+  expect((await read(404)).battery).toBeNull();
+  expect((await read({ 'devices:': [] })).battery).toBeNull();
+  expect((await read(500)).battery).toBeUndefined();
+  expect((await read({ 'devices:': [{ real_power_mw: 5000 }, {}] })).battery).toBeUndefined();
+  expect((await read(500)).grid).toBeDefined();
 });

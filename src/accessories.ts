@@ -2,21 +2,23 @@ import type { API, Logging, MatterAccessory } from 'homebridge';
 
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js';
 
-export type Kind = 'grid' | 'solar';
+export type Kind = 'house' | 'grid' | 'solar' | 'battery';
 
 export interface Values {
   /** Null when there is no current reading. Positive is energy coming in, negative going out, as Matter defines it. */
   watts: number | null;
   importedWh?: number;
-  exportedWh: number;
+  exportedWh?: number;
   at: number;
 }
 
 const KINDS = {
-  // Apple Home takes its whole-home figure from the electrical meter.
-  grid: { type: 'ElectricalMeter', name: 'Grid', model: 'Grid meter' },
-  // Apple Home shows Matter's own solar type as "Not Supported", so solar is a plain sensor.
+  // Apple Home takes its All Home figure from the electrical meter, so there must be only one.
+  house: { type: 'ElectricalMeter', name: 'House', model: 'House consumption' },
+  grid: { type: 'ElectricalSensor', name: 'Grid', model: 'Grid meter' },
+  // Apple Home shows Matter's own solar and battery types as "Not Supported", so these are plain sensors.
   solar: { type: 'ElectricalSensor', name: 'Solar', model: 'Solar production' },
+  battery: { type: 'ElectricalSensor', name: 'Battery', model: 'Battery power' },
 } as const;
 
 /** Publishes the readings as Matter devices, which are what Apple Home's Energy view reads. */
@@ -50,7 +52,7 @@ export class Accessories {
     const amount = (wh: number) => ({ energy: Math.round(wh * 1000), endTimestamp });
     const energy = {
       ...(values.importedWh === undefined ? {} : { cumulativeEnergyImported: amount(values.importedWh) }),
-      cumulativeEnergyExported: amount(values.exportedWh),
+      ...(values.exportedWh === undefined ? {} : { cumulativeEnergyExported: amount(values.exportedWh) }),
     };
     const power = { activePower: values.watts === null ? null : Math.round(values.watts * 1000) };
     const energyKey = `${values.importedWh}/${values.exportedWh}`;

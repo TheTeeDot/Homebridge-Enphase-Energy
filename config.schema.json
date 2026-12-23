@@ -3,7 +3,7 @@
   "pluginType": "platform",
   "singular": true,
   "strictValidation": true,
-  "headerDisplay": "Shows your Enphase grid and solar energy in Apple Home's Energy view. Matter must be turned on for the bridge this plugin runs on.",
+  "headerDisplay": "Shows your house, grid, solar and battery power from Enphase in Apple Home's Energy view. Matter must be turned on for the bridge this plugin runs on.",
   "schema": {
     "type": "object",
     "properties": {
@@ -34,6 +34,12 @@
         "type": "string",
         "description": "Paste a token instead of using your account. Homeowner tokens last a year, then need replacing by hand."
       },
+      "house": {
+        "title": "Show house consumption",
+        "type": "boolean",
+        "default": true,
+        "description": "Apple Home uses this as the All Home figure. It needs a grid meter."
+      },
       "grid": {
         "title": "Show the grid",
         "type": "boolean",
@@ -41,6 +47,11 @@
       },
       "solar": {
         "title": "Show solar",
+        "type": "boolean",
+        "default": true
+      },
+      "battery": {
+        "title": "Show batteries",
         "type": "boolean",
         "default": true
       },
@@ -69,7 +80,7 @@
       "type": "fieldset",
       "title": "Options",
       "expandable": true,
-      "items": ["grid", "solar", "pollSeconds"]
+      "items": ["house", "grid", "solar", "battery", "pollSeconds"]
     }
   ]
 }
