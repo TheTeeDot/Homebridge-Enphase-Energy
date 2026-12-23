@@ -16,9 +16,16 @@ export interface SolarReading {
   producedWh: number;
 }
 
+export interface BatteryReading {
+  /** Positive when charging, negative when discharging. */
+  watts: number;
+}
+
 export interface Readings {
   grid?: GridReading;
   solar?: SolarReading;
+  /** Null when there are no batteries. Undefined when they, or whether there are any, could not be read. */
+  battery?: BatteryReading | null;
 }
 
 export interface Meter {
@@ -38,6 +45,7 @@ interface Connection extends EnvoyInfo {
   serial: string;
   needsToken: boolean;
   metersReadAt: number;
+  noBatteries?: boolean;
 }
 
 /** Look for newly enabled meters this often. */
@@ -75,6 +83,7 @@ export class EnvoyClient {
     private readonly host: string,
     private readonly tokens: Pick<TokenSource, 'get' | 'reject'>,
     private readonly send: Send,
+    private readonly wantBattery = true,
     private readonly onConnect: (info: EnvoyInfo) => void = () => undefined,
     private readonly now: () => number = Date.now,
   ) {}
@@ -114,7 +123,37 @@ export class EnvoyClient {
         result.solar = { source: `${serial}:inverters`, watts: Math.max(0, total.wattsNow), producedWh: total.wattHoursLifetime };
       }
     }
+    if (this.wantBattery) {
+      result.battery = await this.battery(connection);
+    }
     return result;
+  }
+
+  /** Envoys without batteries answer in different ways, so a failure here must not stop the other readings. */
+  private async battery(connection: Connection): Promise<Readings['battery']> {
+    if (connection.noBatteries) {
+      return null;
+    }
+    let reply: unknown;
+    try {
+      reply = await this.json(connection, '/ivp/ensemble/power', true);
+    } catch {
+      return undefined;
+    }
+    // Some firmware spells the name with a colon in it.
+    const list = record(reply)['devices:'] ?? record(reply).devices;
+    if (reply === undefined || (Array.isArray(list) && list.length === 0)) {
+      // Asked again when the meters are next checked.
+      connection.noBatteries = true;
+      return null;
+    }
+    const powers = (Array.isArray(list) ? list : []).map((device) => numbers(device, 'real_power_mw'));
+    if (powers.length === 0 || powers.includes(undefined)) {
+      return undefined;
+    }
+    // The Envoy counts discharging as positive.
+    const discharging = powers.reduce((sum, power) => sum + power!.real_power_mw, 0) / 1000;
+    return { watts: discharging === 0 ? 0 : -discharging };
   }
 
   private async connect(): Promise<Connection> {
