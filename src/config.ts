@@ -3,6 +3,8 @@ export interface Config {
   username?: string;
   password?: string;
   token?: string;
+  /** Set by the user to accept an Envoy whose certificate has changed. */
+  certificateCode?: string;
   house: boolean;
   grid: boolean;
   solar: boolean;
@@ -27,6 +29,7 @@ export function parseConfig(raw: Record<string, unknown>): Config {
     // Not trimmed: a password may start or end with a space.
     password: typeof raw.password === 'string' && raw.password !== '' ? raw.password : undefined,
     token: text(raw.token)?.replace(/\s+/g, ''),
+    certificateCode: text(raw.certificateCode)?.replace(/\s+/g, '').toLowerCase(),
     house: raw.house !== false,
     grid: raw.grid !== false,
     solar: raw.solar !== false,

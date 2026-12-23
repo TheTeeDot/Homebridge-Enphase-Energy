@@ -6,21 +6,45 @@ import type { Send } from './http.js';
 
 const LOGIN_URL = 'https://enlighten.enphaseenergy.com/login/login.json';
 const TOKEN_URL = 'https://entrez.enphaseenergy.com/tokens';
-const HOUR = 3_600_000;
-/** Renew a token this long before it runs out. */
-const EXPIRY_MARGIN = 10 * 60_000;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+/** Renew a token at least this long before it runs out. */
+const EXPIRY_MARGIN = 10 * MINUTE;
+/** A year-long token is renewed this long before it runs out. Shorter ones are renewed in their last tenth. */
+const RENEW_BEFORE = 7 * 24 * HOUR;
+/** How long to leave Enphase alone after it replies with a fault of its own. */
+const FAULT_PAUSE = 15 * MINUTE;
 
 /** A sign-in problem that needs the user, as opposed to a network fault. */
 export class AuthError extends Error {}
 
+/** Enphase's website answered, but could not help right now. */
+class ServiceError extends Error {
+  constructor(service: string, readonly status: number) {
+    super(`Enphase's ${service} service replied with status ${status}`);
+  }
+}
+
+function payload(token: string): { exp?: unknown; iat?: unknown } {
+  try {
+    return JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) ?? {};
+  } catch {
+    return {};
+  }
+}
+
 /** When a token runs out, in milliseconds. Undefined if it isn't a readable token. */
 export function tokenExpiry(token: string): number | undefined {
-  try {
-    const payload = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8'));
-    return typeof payload.exp === 'number' ? payload.exp * 1000 : undefined;
-  } catch {
-    return undefined;
-  }
+  const { exp } = payload(token);
+  return typeof exp === 'number' ? exp * 1000 : undefined;
+}
+
+/** When to start trying to replace a token. */
+function renewalTime(token: string): number {
+  const expiry = tokenExpiry(token) ?? 0;
+  const { iat } = payload(token);
+  const early = typeof iat === 'number' ? Math.min(RENEW_BEFORE, (expiry - iat * 1000) / 10) : 0;
+  return expiry - Math.max(EXPIRY_MARGIN, early);
 }
 
 /** Gets, keeps and renews the token that Envoy firmware 7 and later asks for. */
@@ -28,7 +52,7 @@ export class TokenSource {
   private token?: string;
   private loaded = false;
   private obtainedAt = -Infinity;
-  private refusal?: { error: AuthError; at: number };
+  private pause?: { error: Error; until: number };
 
   constructor(
     private readonly config: Pick<Config, 'username' | 'password' | 'token'>,
@@ -53,28 +77,35 @@ export class TokenSource {
     const owner = createHash('sha256').update(`${this.config.username}\n${serial}`).digest('hex');
     if (!this.loaded) {
       this.loaded = true;
-      const saved = await readJson(this.file) as { owner?: unknown; token?: unknown } | undefined;
+      const saved = await readJson(this.file).catch(() => undefined) as { owner?: unknown; token?: unknown } | undefined;
       if (saved?.owner === owner && typeof saved.token === 'string') {
         this.token = saved.token;
       }
     }
-    if (this.token && (tokenExpiry(this.token) ?? 0) > this.now() + EXPIRY_MARGIN) {
-      return this.token;
+    const current = this.token && (tokenExpiry(this.token) ?? 0) > this.now() + MINUTE ? this.token : undefined;
+    if (current && this.now() < renewalTime(current)) {
+      return current;
     }
 
-    // Repeated bad logins could lock the account, so wait an hour after a refusal.
-    if (this.refusal && this.now() - this.refusal.at < HOUR) {
-      throw this.refusal.error;
+    if (this.pause && this.now() < this.pause.until) {
+      if (current) {
+        return current;
+      }
+      throw this.pause.error;
     }
     try {
       this.token = await this.login(serial);
     } catch (error) {
-      if (error instanceof AuthError) {
-        this.refusal = { error, at: this.now() };
+      // Repeated bad logins could lock the account, and a busy service needs a rest.
+      const wait = error instanceof AuthError || (error instanceof ServiceError && error.status === 429) ? HOUR
+        : error instanceof ServiceError || current ? FAULT_PAUSE : 0;
+      this.pause = { error: error as Error, until: this.now() + wait };
+      if (current) {
+        return current;
       }
       throw error;
     }
-    this.refusal = undefined;
+    this.pause = undefined;
     this.obtainedAt = this.now();
     await writeJson(this.file, { owner, token: this.token });
     return this.token;
@@ -106,7 +137,7 @@ export class TokenSource {
       throw new AuthError('Enphase refused the account email or password.');
     }
     if (login.status !== 200) {
-      throw new Error(`Enphase's sign-in service replied with status ${login.status}`);
+      throw new ServiceError('sign-in', login.status);
     }
     const session = sessionId(login.body);
     if (!session) {
@@ -120,7 +151,7 @@ export class TokenSource {
     });
     const token = reply.body.trim();
     if (reply.status !== 200) {
-      throw new Error(`Enphase's token service replied with status ${reply.status}`);
+      throw new ServiceError('token', reply.status);
     }
     if (tokenExpiry(token) === undefined) {
       throw new AuthError('Enphase did not return an access token for this Envoy. Check that this account can see it.');

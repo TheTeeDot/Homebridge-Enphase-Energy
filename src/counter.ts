@@ -13,7 +13,10 @@ export interface CounterState {
 
 /** More than any home could use or make, so a bigger rise is a bad reading. */
 const MAX_WATTS = 100_000;
-const RISE_ALLOWANCE_WH = 100_000;
+const RISE_ALLOWANCE_WH = 5_000;
+/** A bigger rise, up to this much, is counted once a few readings agree: the clock may be wrong after a power cut. */
+const LARGE_RISE_WH = 100_000;
+const LARGE_RISE_READINGS = 3;
 /** Small dips are measurement noise. The total waits for the meter to catch up. */
 const DIP_ALLOWANCE_WH = 1_000;
 /** Accept a new level after this many readings agree on it, as when an Envoy is replaced. */
@@ -35,8 +38,8 @@ export class EnergyCounter {
     }
 
     const change = raw - last.raw;
-    const hours = Math.max(0, now - last.at) / 3_600_000;
-    if (change >= 0 && change <= RISE_ALLOWANCE_WH + MAX_WATTS * hours) {
+    const possible = MAX_WATTS * Math.max(0, now - last.at) / 3_600_000;
+    if (change >= 0 && change <= RISE_ALLOWANCE_WH + possible) {
       this.pending = undefined;
       return this.accept({ source: id, raw, total: last.total + change, at: now });
     }
@@ -47,6 +50,10 @@ export class EnergyCounter {
 
     const agrees = this.pending !== undefined && Math.abs(raw - this.pending.raw) <= RISE_ALLOWANCE_WH;
     this.pending = { raw, count: agrees ? this.pending!.count + 1 : 1 };
+    if (change > 0 && change <= LARGE_RISE_WH + possible && this.pending.count >= LARGE_RISE_READINGS) {
+      this.pending = undefined;
+      return this.accept({ source: id, raw, total: last.total + change, at: now });
+    }
     if (this.pending.count >= AGREEING_READINGS) {
       this.pending = undefined;
       return this.accept({ source: id, raw, total: last.total, at: now });

@@ -31,14 +31,14 @@ test('only ever sends GET requests, over HTTPS, with the token kept off /info', 
 test('without meters, solar comes from the microinverters and there is no grid', async () => {
   const send = fakeSend({ '/info': info(true), '/api/v1/production': production });
   const result = await new EnvoyClient('envoy.local', tokens(), send).read();
-  expect(result.grid).toBeUndefined();
+  expect(result.grid).toBeNull();
   expect(result.solar).toMatchObject({ watts: 3100, producedWh: 4_900_000 });
 });
 
 test('a meter that is turned off is not used', async () => {
   const off = meters.map((meter) => ({ ...meter, state: 'disabled' }));
   const result = await new EnvoyClient('envoy.local', tokens(), fakeSend({ ...metered, '/ivp/meters': off })).read();
-  expect(result.grid).toBeUndefined();
+  expect(result.grid).toBeNull();
   expect(result.solar?.producedWh).toBe(4_900_000);
 });
 
@@ -96,12 +96,40 @@ test('adds the batteries together, with charging as positive', async () => {
   expect((await new EnvoyClient('envoy.local', tokens(), fakeSend(discharging)).read()).battery).toEqual({ watts: -700 });
 });
 
+/** Reads this many times and gives the last result. */
+async function batteryAfter(reads: number, reply: object | number, hasBatteries = false) {
+  const client = new EnvoyClient('envoy.local', tokens(), fakeSend({ ...metered, '/ivp/ensemble/power': reply }), { hasBatteries: () => hasBatteries });
+  let result = await client.read();
+  for (let read = 1; read < reads; read += 1) {
+    result = await client.read();
+  }
+  expect(result.grid).toBeDefined();
+  return result.battery;
+}
+
 test('no batteries is different from batteries that did not answer', async () => {
-  const read = async (reply: object | number) =>
-    (await new EnvoyClient('envoy.local', tokens(), fakeSend({ ...metered, '/ivp/ensemble/power': reply })).read());
-  expect((await read(404)).battery).toBeNull();
-  expect((await read({ 'devices:': [] })).battery).toBeNull();
-  expect((await read(500)).battery).toBeUndefined();
-  expect((await read({ 'devices:': [{ real_power_mw: 5000 }, {}] })).battery).toBeUndefined();
-  expect((await read(500)).grid).toBeDefined();
+  for (const none of [404, { 'devices:': [] }]) {
+    expect(await batteryAfter(2, none)).toBeUndefined();
+    expect(await batteryAfter(3, none)).toBeNull();
+    expect(await batteryAfter(10, none, true)).toBeUndefined();
+  }
+  expect(await batteryAfter(5, 500)).toBeUndefined();
+  expect(await batteryAfter(5, { 'devices:': [{ real_power_mw: 5000 }, {}] })).toBeUndefined();
+});
+
+test('batteries come back straight after a bad reply', async () => {
+  let reply: object | number = metered['/ivp/ensemble/power'];
+  const client = new EnvoyClient('envoy.local', tokens(), fakeSend({ ...metered, '/ivp/ensemble/power': () => reply }), { hasBatteries: () => true });
+  await client.read();
+  reply = 404;
+  expect((await client.read()).battery).toBeUndefined();
+  reply = metered['/ivp/ensemble/power'];
+  expect((await client.read()).battery).toEqual({ watts: 1084 });
+});
+
+test('a crafted reply full of spaces does not hold up Homebridge', async () => {
+  const send = fakeSend({ '/info': `<sn>${' '.repeat(1_000_000)}` });
+  const started = performance.now();
+  await expect(new EnvoyClient('envoy.local', tokens(), send).read()).rejects.toThrow('not like an Envoy');
+  expect(performance.now() - started).toBeLessThan(1000);
 });

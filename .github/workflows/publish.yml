@@ -15,22 +15,20 @@ concurrency:
   group: publish
 
 jobs:
-  publish:
+  # Runs the development tools, so it has no right to publish.
+  build:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
     outputs:
-      live: ${{ steps.check.outputs.live || steps.publish.outcome == 'success' }}
+      live: ${{ steps.check.outputs.live }}
+      publish: ${{ steps.check.outputs.publish }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
       - name: Check whether this version is new
         id: check
         run: |
@@ -48,22 +46,45 @@ jobs:
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
-      # Install scripts stay off because this job is allowed to publish.
       - if: steps.check.outputs.publish == 'true'
         run: npm ci --ignore-scripts
-      # Lint, tests and the build run first, from prepublishOnly in package.json.
       - if: steps.check.outputs.publish == 'true'
-        id: publish
-        run: npm publish --access public
+        run: npm run check
+      - if: steps.check.outputs.publish == 'true'
+        run: npm pack --ignore-scripts
+      - if: steps.check.outputs.publish == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package
+          path: '*.tgz'
+          if-no-files-found: error
+
+  # The only job that npm trusts. It installs nothing and runs none of the package's code.
+  publish:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: package
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm publish ./*.tgz --access public --ignore-scripts
 
   release:
-    needs: publish
-    if: needs.publish.outputs.live == 'true'
+    needs: [build, publish]
+    # Also when the version was already on npm, in which case the publish job was skipped.
+    if: ${{ !cancelled() && (needs.publish.result == 'success' || needs.build.outputs.live == 'true') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
       - name: Make the GitHub release if there isn't one

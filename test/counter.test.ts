@@ -51,3 +51,9 @@ test('does not save the serial number', () => {
   counter.update('123456789012:meter', 5, 0);
   expect(JSON.stringify(counter.state)).not.toContain('123456789012');
 });
+
+test('one false jump is not counted, but a lasting one is', () => {
+  expect(feed(new EnergyCounter(), [1000, 1100, 91_100, 1110])).toEqual([0, 100, 100, 110]);
+  // As after a power cut, when the clock can be wrong and hours of energy arrive at once.
+  expect(feed(new EnergyCounter(), [1000, 1100, 21_100, 21_110, 21_120])).toEqual([0, 100, 100, 100, 20_120]);
+});

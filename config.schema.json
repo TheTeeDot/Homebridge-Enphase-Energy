@@ -34,6 +34,11 @@
         "type": "string",
         "description": "Paste a token instead of using your account. Homeowner tokens last a year, then need replacing by hand."
       },
+      "certificateCode": {
+        "title": "Envoy certificate code",
+        "type": "string",
+        "description": "Leave empty. If the log says that the Envoy's certificate has changed and you know why, paste the code from the log here."
+      },
       "house": {
         "title": "Show house consumption",
         "type": "boolean",
@@ -80,7 +85,7 @@
       "type": "fieldset",
       "title": "Options",
       "expandable": true,
-      "items": ["house", "grid", "solar", "battery", "pollSeconds"]
+      "items": ["house", "grid", "solar", "battery", "pollSeconds", "certificateCode"]
     }
   ]
 }
