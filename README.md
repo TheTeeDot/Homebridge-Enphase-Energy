@@ -95,6 +95,6 @@ npm test
 npm run build
 ```
 
-To release, change the version with `npm version <number> --no-git-tag-version` and merge it to `main`. GitHub then runs the checks and publishes it to npm.
+To release, change the version with `npm version <number> --no-git-tag-version`, add its notes to [CHANGELOG.md](CHANGELOG.md), and merge both to `main`. GitHub then runs the checks, publishes to npm and makes a release with those notes, which Homebridge shows with the update. The checks fail if a version has no notes.
 
 Unofficial. Not affiliated with or endorsed by Enphase Energy or Apple. [MIT licence](LICENSE).

@@ -1,6 +1,7 @@
 name: Publish
 
-# Publishes to npm when the version in package.json on main is not there yet.
+# Publishes to npm when the version in package.json on main is not there yet, then makes a GitHub release
+# with that version's notes from CHANGELOG.md. Homebridge shows both when it offers an update.
 # npm trusts this repository and this file name, so there is no token to store.
 on:
   push:
@@ -20,6 +21,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    outputs:
+      live: ${{ steps.check.outputs.live || steps.publish.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -41,6 +44,7 @@ jobs:
             exit 1
           elif jq -e --arg v "$version" '.versions[$v]' /tmp/package.json > /dev/null; then
             echo "$version is already on npm."
+            echo "live=true" >> "$GITHUB_OUTPUT"
           else
             echo "publish=true" >> "$GITHUB_OUTPUT"
           fi
@@ -49,4 +53,28 @@ jobs:
         run: npm ci --ignore-scripts
       # Lint, tests and the build run first, from prepublishOnly in package.json.
       - if: steps.check.outputs.publish == 'true'
+        id: publish
         run: npm publish --access public
+
+  release:
+    needs: publish
+    if: needs.publish.outputs.live == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Make the GitHub release if there isn't one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "v$version already has a release."
+            exit 0
+          fi
+          node scripts/release-notes.js > /tmp/notes.md
+          gh release create "v$version" --target "$GITHUB_SHA" --title "v$version" --notes-file /tmp/notes.md
