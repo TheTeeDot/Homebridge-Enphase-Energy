@@ -1,0 +1,52 @@
+name: Publish
+
+# Publishes to npm when the version in package.json on main is not there yet.
+# npm trusts this repository and this file name, so there is no token to store.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Check whether this version is new
+        id: check
+        run: |
+          name=$(node -p "require('./package.json').name")
+          version=$(node -p "require('./package.json').version")
+          status=$(curl -s -o /tmp/package.json -w '%{http_code}' "https://registry.npmjs.org/$name")
+          if [ "$status" = 404 ]; then
+            echo "::warning::$name is not on npm yet. The first version has to be published by hand."
+          elif [ "$status" != 200 ]; then
+            echo "::error::npm replied with status $status"
+            exit 1
+          elif jq -e --arg v "$version" '.versions[$v]' /tmp/package.json > /dev/null; then
+            echo "$version is already on npm."
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+      # Install scripts stay off because this job is allowed to publish.
+      - if: steps.check.outputs.publish == 'true'
+        run: npm ci --ignore-scripts
+      # Lint, tests and the build run first, from prepublishOnly in package.json.
+      - if: steps.check.outputs.publish == 'true'
+        run: npm publish --access public

@@ -1,0 +1,53 @@
+{
+  "name": "homebridge-enphase-energy",
+  "displayName": "Enphase Energy",
+  "type": "module",
+  "version": "0.1.1",
+  "description": "Homebridge plugin that shows Enphase grid and solar energy in Apple Home's Energy view through Matter.",
+  "license": "MIT",
+  "homepage": "https://github.com/TheTeeDot/Homebridge-Enphase-Energy#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TheTeeDot/Homebridge-Enphase-Energy.git"
+  },
+  "bugs": {
+    "url": "https://github.com/TheTeeDot/Homebridge-Enphase-Energy/issues"
+  },
+  "keywords": [
+    "homebridge-plugin",
+    "supports-matter",
+    "homekit",
+    "matter",
+    "enphase",
+    "envoy",
+    "iq-gateway",
+    "solar",
+    "energy"
+  ],
+  "main": "dist/index.js",
+  "files": [
+    "dist",
+    "config.schema.json"
+  ],
+  "engines": {
+    "node": "^22.20.0 || ^24 || ^26",
+    "homebridge": "^2.5.0"
+  },
+  "scripts": {
+    "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "lint": "eslint . --max-warnings=0 && tsc --noEmit",
+    "test": "vitest run",
+    "prepare": "npm run build",
+    "prepublishOnly": "npm run lint && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.8",
+    "eslint": "^10.17.0",
+    "homebridge": "^2.6.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
+  }
+}

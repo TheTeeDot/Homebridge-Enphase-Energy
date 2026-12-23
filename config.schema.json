@@ -1,0 +1,75 @@
+{
+  "pluginAlias": "EnphaseEnergy",
+  "pluginType": "platform",
+  "singular": true,
+  "strictValidation": true,
+  "headerDisplay": "Shows your Enphase grid and solar energy in Apple Home's Energy view. Matter must be turned on for the bridge this plugin runs on.",
+  "schema": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "title": "Name",
+        "type": "string",
+        "default": "Enphase Energy",
+        "required": true
+      },
+      "host": {
+        "title": "Envoy address",
+        "type": "string",
+        "default": "envoy.local",
+        "required": true,
+        "description": "IP address or host name of your Envoy (IQ Gateway) on your home network."
+      },
+      "username": {
+        "title": "Enphase account email",
+        "type": "string",
+        "description": "Used to get an access token for the Envoy. Not needed if you paste a token below."
+      },
+      "password": {
+        "title": "Enphase account password",
+        "type": "string"
+      },
+      "token": {
+        "title": "Access token (optional)",
+        "type": "string",
+        "description": "Paste a token instead of using your account. Homeowner tokens last a year, then need replacing by hand."
+      },
+      "grid": {
+        "title": "Show the grid",
+        "type": "boolean",
+        "default": true
+      },
+      "solar": {
+        "title": "Show solar",
+        "type": "boolean",
+        "default": true
+      },
+      "pollSeconds": {
+        "title": "Seconds between readings",
+        "type": "integer",
+        "default": 30,
+        "minimum": 15,
+        "maximum": 300
+      }
+    }
+  },
+  "layout": [
+    "name",
+    "host",
+    {
+      "type": "fieldset",
+      "title": "Sign-in",
+      "items": [
+        "username",
+        { "key": "password", "type": "password" },
+        { "key": "token", "type": "password" }
+      ]
+    },
+    {
+      "type": "fieldset",
+      "title": "Options",
+      "expandable": true,
+      "items": ["grid", "solar", "pollSeconds"]
+    }
+  ]
+}
