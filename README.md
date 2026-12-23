@@ -5,7 +5,7 @@ Shows your Enphase grid and solar energy in Apple Home's Energy view.
 The plugin reads your Envoy (IQ Gateway) over your home network and publishes the readings through Matter, which is the only thing the Energy view reads.
 
 > [!NOTE]
-> **Early version.** It has been tested against sample Envoy data and inside Homebridge 2.6, but not yet with a real Envoy or in Apple Home. It is not on npm yet.
+> **Early version.** It has been tested against sample Envoy data and inside Homebridge 2.6, but not yet with a real Envoy or in Apple Home.
 
 ## What you get
 
@@ -29,13 +29,7 @@ It can run beside another Enphase plugin.
 
 ## Install
 
-Until the plugin is on npm, open the terminal in the Homebridge UI and run:
-
-```sh
-npm install git+https://github.com/TheTeeDot/homebridge-enphase-energy.git
-```
-
-Then:
+In the Homebridge UI, open **Plugins**, search for `homebridge-enphase-energy` and install it. Then:
 
 1. In the Homebridge UI, open the plugin's settings. Enter your Envoy's address and your Enphase account, and save.
 2. Open the plugin's bridge settings, run it as a child bridge, and turn on **Matter** for it.
@@ -92,5 +86,7 @@ npm run lint
 npm test
 npm run build
 ```
+
+To release, change the version with `npm version <number> --no-git-tag-version` and merge it to `main`. GitHub then runs the checks and publishes it to npm.
 
 Unofficial. Not affiliated with or endorsed by Enphase Energy or Apple. [MIT licence](LICENSE).

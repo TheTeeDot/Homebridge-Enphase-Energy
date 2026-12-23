@@ -5,13 +5,13 @@
   "version": "0.1.0",
   "description": "Homebridge plugin that shows Enphase grid and solar energy in Apple Home's Energy view through Matter.",
   "license": "MIT",
-  "homepage": "https://github.com/TheTeeDot/homebridge-enphase-energy#readme",
+  "homepage": "https://github.com/TheTeeDot/Homebridge-Enphase-Energy#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/TheTeeDot/homebridge-enphase-energy.git"
+    "url": "git+https://github.com/TheTeeDot/Homebridge-Enphase-Energy.git"
   },
   "bugs": {
-    "url": "https://github.com/TheTeeDot/homebridge-enphase-energy/issues"
+    "url": "https://github.com/TheTeeDot/Homebridge-Enphase-Energy/issues"
   },
   "keywords": [
     "homebridge-plugin",
