@@ -1,6 +1,5 @@
 import http from 'node:http';
 import https from 'node:https';
-import type { Duplex } from 'node:stream';
 import type { TLSSocket } from 'node:tls';
 
 import { type CertificateCheck, certificateCode } from './certificate.js';
@@ -21,9 +20,8 @@ export type Send = (request: Request) => Promise<Response>;
 
 const TIMEOUT = 20_000;
 const MAX_BYTES = 2_000_000;
-/** An idle connection that the Envoy has closed only shows when it is next used. At most one is kept. */
-const ATTEMPTS = 2;
 
+/** The Envoy had closed an idle connection, which only shows when it is next used. At most one is kept. */
 class StaleConnection extends Error {}
 
 /** For Enphase's website. Certificates are verified as usual. */
@@ -31,72 +29,50 @@ export const send: Send = (request) => exchange(request);
 
 /** For the Envoy. Connections are kept open between readings, and its certificate is checked before anything is sent. */
 export function envoySend(certificate: CertificateCheck): Send {
-  const secure = new EnvoyAgent(certificate);
-  const plain = new http.Agent({ keepAlive: true, maxFreeSockets: 1 });
+  const options = { keepAlive: true, maxFreeSockets: 1 };
+  const plain = new http.Agent(options);
+  // Sessions aren't resumed, so that every connection shows its certificate.
+  const secure = new https.Agent({ ...options, maxCachedSessions: 0, rejectUnauthorized: false });
   return async (request) => {
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        return await exchange(request, request.url.startsWith('https:') ? secure : plain);
-      } catch (error) {
-        if (!(error instanceof StaleConnection)) {
-          throw error;
-        }
-        if (attempt === ATTEMPTS) {
-          throw error.cause;
-        }
+    const once = () => request.url.startsWith('https:') ? exchange(request, secure, certificate) : exchange(request, plain);
+    try {
+      return await once();
+    } catch (error) {
+      if (error instanceof StaleConnection) {
+        return once();
       }
+      throw error;
     }
   };
 }
 
-class EnvoyAgent extends https.Agent {
-  constructor(private readonly certificate: CertificateCheck) {
-    // Sessions aren't resumed, so that every connection shows its certificate.
-    super({ keepAlive: true, maxFreeSockets: 1, maxCachedSessions: 0, rejectUnauthorized: false });
+async function checkCertificate(socket: TLSSocket, certificate: CertificateCheck): Promise<void> {
+  const shown = socket.getPeerX509Certificate();
+  if (!shown) {
+    throw new Error('The Envoy did not show a certificate');
   }
-
-  /** Hands the connection over only after the certificate has been checked. */
-  override createConnection(
-    options: https.RequestOptions, callback?: (error: Error | null, stream: Duplex) => void,
-  ): undefined {
-    const socket = super.createConnection(options) as TLSSocket;
-    const fail = (error: Error) => {
-      clearTimeout(timer);
-      socket.destroy();
-      callback?.(error, socket);
-    };
-    // The request gives up by itself, but it doesn't know about this connection yet.
-    const timer = setTimeout(() => socket.destroy(new Error('The Envoy did not finish connecting')), TIMEOUT);
-    socket.once('error', fail);
-    socket.once('secureConnect', () => {
-      const certificate = socket.getPeerX509Certificate();
-      const checked = certificate
-        ? this.certificate.check(certificateCode(certificate))
-        : Promise.reject(new Error('The Envoy did not show a certificate'));
-      checked.then(() => {
-        clearTimeout(timer);
-        socket.off('error', fail);
-        callback?.(null, socket);
-      }).catch(fail);
-    });
-    return undefined;
-  }
+  await certificate.check(certificateCode(shown));
 }
 
 /** Redirects are not followed, so a token or password only goes to the address it was meant for. */
-function exchange({ url, method = 'GET', headers, body }: Request, agent?: http.Agent): Promise<Response> {
+function exchange({ url, method = 'GET', headers, body }: Request, agent?: http.Agent, certificate?: CertificateCheck): Promise<Response> {
   return new Promise((resolve, reject) => {
+    let sent = false;
     const fail = (error: Error) => {
       if (error.name === 'AbortError' || error.name === 'TimeoutError') {
         reject(new Error(`No reply from ${new URL(url).host} within ${TIMEOUT / 1000} seconds`));
       } else if (request.reusedSocket && ['ECONNRESET', 'EPIPE'].includes((error as NodeJS.ErrnoException).code ?? '')) {
-        reject(new StaleConnection('The connection had been closed', { cause: error }));
+        reject(new StaleConnection('The connection had been closed'));
       } else {
         reject(error);
       }
     };
     const options = { method, headers, agent, signal: AbortSignal.timeout(TIMEOUT) };
     const request = (url.startsWith('https:') ? https : http).request(url, options, (response) => {
+      if (!sent) {
+        request.destroy(new Error('A reply came before anything was asked'));
+        return;
+      }
       const chunks: Buffer[] = [];
       let size = 0;
       response.on('data', (chunk: Buffer) => {
@@ -110,7 +86,24 @@ function exchange({ url, method = 'GET', headers, body }: Request, agent?: http.
       response.on('end', () => resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
       response.on('error', fail);
     });
+    // Nothing leaves before this, not even the headers.
+    const go = () => {
+      sent = true;
+      request.end(body);
+    };
     request.on('error', fail);
-    request.end(body);
+    if (!certificate) {
+      go();
+      return;
+    }
+    request.on('socket', (socket) => {
+      if (request.reusedSocket) {
+        go(); // Checked when it was opened.
+        return;
+      }
+      socket.once('secureConnect', () => {
+        checkCertificate(socket as TLSSocket, certificate).then(go).catch((error: Error) => request.destroy(error));
+      });
+    });
   });
 }

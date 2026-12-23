@@ -120,3 +120,10 @@ test('a refused connection keeps its error code, which older firmware depends on
   await new Promise((resolve) => server.close(resolve));
   await expect(envoySend(new CertificateCheck(file, 'envoy'))({ url })).rejects.toMatchObject({ code: 'ECONNREFUSED' });
 });
+
+test('a device that answers before it has been checked is not believed', async () => {
+  const { url, server } = await serve();
+  server.on('secureConnection', (socket) => socket.write('HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nfake'));
+  const slow = { check: () => new Promise<void>((resolve) => setTimeout(resolve, 100)) } as unknown as CertificateCheck;
+  await expect(envoySend(slow)({ url })).rejects.toThrow('before anything was asked');
+});
