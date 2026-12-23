@@ -54,7 +54,8 @@ export class Accessories {
       ...(values.importedWh === undefined ? {} : { cumulativeEnergyImported: amount(values.importedWh) }),
       ...(values.exportedWh === undefined ? {} : { cumulativeEnergyExported: amount(values.exportedWh) }),
     };
-    const power = { activePower: values.watts === null ? null : Math.round(values.watts * 1000) };
+    // Whole watts, so that Apple Home isn't told about changes nobody can see. Adding 0 turns -0 into 0.
+    const power = { activePower: values.watts === null ? null : Math.round(values.watts) * 1000 + 0 };
     const energyKey = `${values.importedWh}/${values.exportedWh}`;
     const uuid = this.uuid(kind);
     const before = this.shown.get(kind);

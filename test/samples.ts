@@ -23,9 +23,9 @@ export const readings = [
 
 export const production = { wattHoursToday: 100, wattHoursSevenDays: 700, wattHoursLifetime: 4_900_000, wattsNow: 3100 };
 
-export function jwt(expiresAt: number): string {
+export function jwt(expiresAt: number, issuedAt?: number): string {
   const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  return `${part({ alg: 'ES256' })}.${part({ exp: Math.floor(expiresAt / 1000) })}.signature`;
+  return `${part({ alg: 'ES256' })}.${part({ exp: Math.floor(expiresAt / 1000), ...(issuedAt === undefined ? {} : { iat: Math.floor(issuedAt / 1000) }) })}.signature`;
 }
 
 type Reply = object | string | number;

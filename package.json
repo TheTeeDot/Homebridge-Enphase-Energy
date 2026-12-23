@@ -2,7 +2,7 @@
   "name": "homebridge-enphase-energy",
   "displayName": "Enphase Energy",
   "type": "module",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Homebridge plugin that shows Enphase house, grid, solar and battery energy in Apple Home's Energy view through Matter.",
   "license": "MIT",
   "homepage": "https://github.com/TheTeeDot/Homebridge-Enphase-Energy#readme",
@@ -41,7 +41,8 @@
     "test": "vitest run",
     "notes": "node scripts/release-notes.js",
     "prepare": "npm run build",
-    "prepublishOnly": "npm run notes && npm run lint && npm test && npm run build"
+    "check": "npm run notes && npm run lint && npm test && npm run build",
+    "prepublishOnly": "npm run check"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

@@ -21,10 +21,12 @@ export interface BatteryReading {
   watts: number;
 }
 
+/** Undefined means that a reading is missing when there should be one. */
 export interface Readings {
-  grid?: GridReading;
+  /** Null when there is no grid meter. */
+  grid?: GridReading | null;
   solar?: SolarReading;
-  /** Null when there are no batteries. Undefined when they, or whether there are any, could not be read. */
+  /** Null when there are no batteries. Undefined when they did not answer. */
   battery?: BatteryReading | null;
 }
 
@@ -50,9 +52,21 @@ interface Connection extends EnvoyInfo {
 
 /** Look for newly enabled meters this often. */
 const METERS_REFRESH = 3_600_000;
+/** Believe that there are no batteries after this many replies in a row say so. */
+const NO_BATTERY_REPLIES = 3;
+
+export interface ClientOptions {
+  /** Whether to read the batteries at all. */
+  wantBattery?: boolean;
+  /** Whether batteries have ever answered, in this run or an earlier one. */
+  hasBatteries?: () => boolean;
+  /** Called on the first connection, and again if the firmware or the meters change. */
+  onConnect?: (info: EnvoyInfo) => void;
+  now?: () => number;
+}
 
 function tag(xml: string, name: string): string | undefined {
-  return new RegExp(`<${name}>\\s*([^<]*?)\\s*</${name}>`).exec(xml)?.[1];
+  return new RegExp(`<${name}>([^<]*)</${name}>`).exec(xml)?.[1]?.trim();
 }
 
 function record(value: unknown): Record<string, unknown> {
@@ -78,15 +92,17 @@ export function parseMeters(value: unknown): Meter[] {
 /** Reads an Envoy over the local network. Every request to it is a GET, so nothing on it can change. */
 export class EnvoyClient {
   private connection?: Connection;
+  private noBatteryReplies = 0;
+  private readonly now: () => number;
 
   constructor(
     private readonly host: string,
     private readonly tokens: Pick<TokenSource, 'get' | 'reject'>,
     private readonly send: Send,
-    private readonly wantBattery = true,
-    private readonly onConnect: (info: EnvoyInfo) => void = () => undefined,
-    private readonly now: () => number = Date.now,
-  ) {}
+    private readonly options: ClientOptions = {},
+  ) {
+    this.now = options.now ?? Date.now;
+  }
 
   async read(): Promise<Readings> {
     const connection = await this.connect();
@@ -94,7 +110,7 @@ export class EnvoyClient {
     const find = (type: string) => meters.find((meter) => meter.type === type && meter.enabled);
     const gridMeter = find('net-consumption');
     const solarMeter = find('production');
-    const result: Readings = {};
+    const result: Readings = gridMeter ? {} : { grid: null };
 
     if (gridMeter || solarMeter) {
       const reply = await this.json(connection, '/ivp/meters/readings');
@@ -123,7 +139,8 @@ export class EnvoyClient {
         result.solar = { source: `${serial}:inverters`, watts: Math.max(0, total.wattsNow), producedWh: total.wattHoursLifetime };
       }
     }
-    if (this.wantBattery) {
+    // Asked one after the other, because a second connection would be more work for the Envoy than the first.
+    if (this.options.wantBattery !== false) {
       result.battery = await this.battery(connection);
     }
     return result;
@@ -143,6 +160,11 @@ export class EnvoyClient {
     // Some firmware spells the name with a colon in it.
     const list = record(reply)['devices:'] ?? record(reply).devices;
     if (reply === undefined || (Array.isArray(list) && list.length === 0)) {
+      // A restarting Envoy can say this too, so batteries that have answered before are not given up on.
+      this.noBatteryReplies += 1;
+      if (this.options.hasBatteries?.() || this.noBatteryReplies < NO_BATTERY_REPLIES) {
+        return undefined;
+      }
       // Asked again when the meters are next checked.
       connection.noBatteries = true;
       return null;
@@ -151,6 +173,7 @@ export class EnvoyClient {
     if (powers.length === 0 || powers.includes(undefined)) {
       return undefined;
     }
+    this.noBatteryReplies = 0;
     // The Envoy counts discharging as positive.
     const discharging = powers.reduce((sum, power) => sum + power!.real_power_mw, 0) / 1000;
     return { watts: discharging === 0 ? 0 : -discharging };
@@ -181,7 +204,7 @@ export class EnvoyClient {
       !== JSON.stringify([connection.firmware, connection.meters]);
     this.connection = connection;
     if (changed) {
-      this.onConnect(connection);
+      this.options.onConnect?.(connection);
     }
     return connection;
   }
@@ -189,7 +212,7 @@ export class EnvoyClient {
   /** Firmware before 7 may only offer plain HTTP. */
   private async info(): Promise<{ base: string; xml: string }> {
     const get = async (base: string) => {
-      const { status, body } = await this.send({ url: `${base}/info`, selfSigned: true });
+      const { status, body } = await this.send({ url: `${base}/info` });
       if (status !== 200) {
         throw new Error(`${this.host} replied to /info with status ${status}`);
       }
@@ -207,18 +230,15 @@ export class EnvoyClient {
 
   /** With `optional`, a missing page is undefined. Envoys without meter hardware don't have the meter pages. */
   private async json(connection: Connection, path: string, optional = false): Promise<unknown> {
-    const request = async () => this.send({
+    const request = (token?: string) => this.send({
       url: `${connection.base}${path}`,
-      selfSigned: true,
-      headers: {
-        Accept: 'application/json',
-        ...(connection.needsToken ? { Authorization: `Bearer ${await this.tokens.get(connection.serial)}` } : {}),
-      },
+      headers: { Accept: 'application/json', ...(token === undefined ? {} : { Authorization: `Bearer ${token}` }) },
     });
-    let reply = await request();
-    if (reply.status === 401 && connection.needsToken) {
+    const token = connection.needsToken ? await this.tokens.get(connection.serial) : undefined;
+    let reply = await request(token);
+    if (reply.status === 401 && token !== undefined) {
       this.tokens.reject();
-      reply = await request();
+      reply = await request(await this.tokens.get(connection.serial));
     }
     if (reply.status === 404 && optional) {
       return undefined;

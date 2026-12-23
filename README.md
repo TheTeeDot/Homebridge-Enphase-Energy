@@ -5,7 +5,7 @@ Shows your house consumption, grid, solar and battery power from Enphase in Appl
 The plugin reads your Envoy (IQ Gateway) over your home network and publishes the readings through Matter, which is the only thing the Energy view reads.
 
 > [!NOTE]
-> **Early version.** Grid and solar have been seen working with a real Envoy and Apple Home. House and battery have only been tested against sample data so far.
+> **Early version.** All four tiles have been seen working with a real Envoy and Apple Home, but only in one home so far.
 
 ## What you get
 
@@ -53,6 +53,7 @@ The main meter changed from Grid to House. After updating, remove the plugin's b
 | Show solar | `solar` | `true` | |
 | Show batteries | `battery` | `true` | |
 | Seconds between readings | `pollSeconds` | `30` | 15 to 300 |
+| Envoy certificate code | `certificateCode` | | Leave empty, unless the log says that the certificate has changed |
 
 ```json
 {
@@ -73,10 +74,11 @@ Envoy firmware 7 and later needs a sign-in. If your Enphase account uses multi-f
 ## How energy is counted
 
 - Grid and solar totals come from the Envoy's own meters.
-- Battery totals are an estimate, because the batteries have no energy meter. The plugin adds up their live power, so it misses anything that happens while Homebridge is off.
+- Battery totals are an estimate, because the batteries have no energy meter. The plugin adds up their live power, so it misses anything that happens while Homebridge is off, and up to 5 minutes if Homebridge crashes.
 - House consumption is grid import, plus solar, plus battery discharge, less grid export and battery charging. If the batteries don't answer, House goes blank until they do.
+- House energy is also wrong for any time Homebridge is off, by as much as the batteries moved: too low if they were powering the house, too high if they were charging. Live power is not affected.
 - They start at zero when you first run the plugin. Grid and solar energy from while Homebridge is off is added when it comes back.
-- They never go down. A brief bad reading is ignored, and if the Envoy is replaced, counting carries on from the old total.
+- They never go down. A brief bad reading is ignored, a backup copy is kept in case the file is damaged, and if the Envoy is replaced, counting carries on from the old total.
 - If the Envoy can't be reached, live power goes blank and the totals stay as they were.
 
 ## Privacy
@@ -84,7 +86,11 @@ Envoy firmware 7 and later needs a sign-in. If your Enphase account uses multi-f
 - The plugin only reads from the Envoy. It never changes its settings.
 - Your email and password go only to Enphase's sign-in service. The access token is saved in your Homebridge storage folder, in a file only Homebridge's user can read.
 - Serial numbers, tokens and passwords are kept out of the log.
-- The Envoy uses a certificate it made itself, which can't be verified. Use an address you know belongs to your Envoy.
+- The Envoy uses a certificate it made itself, which nobody else can vouch for. The plugin remembers the first one it sees and sends nothing to a device that shows a different one.
+
+### If the Envoy's certificate changes
+
+This can happen after a firmware update, or when the Envoy is replaced. The tiles go blank and the log gives a code. If you know why it changed, paste the code into **Envoy certificate code** in the settings and restart. If you don't, check that the address still belongs to your Envoy first.
 
 ## Development
 

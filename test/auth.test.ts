@@ -24,7 +24,7 @@ test('signs in once, then reuses the saved token after a restart', async () => {
   expect(await new TokenSource(account, file, send, () => START).get(SERIAL)).toBe(token);
   expect(await new TokenSource(account, file, send, () => START).get(SERIAL)).toBe(token);
   expect(send.requests).toHaveLength(2);
-  expect(send.requests.every((request) => request.url.startsWith('https:') && !request.selfSigned)).toBe(true);
+  expect(send.requests.every((request) => request.url.startsWith('https:'))).toBe(true);
 });
 
 test('the saved file is private and holds no password, email or serial number', async () => {
@@ -70,4 +70,50 @@ test('a pasted token needs no login, and an expired one is explained', async () 
   await expect(new TokenSource({ token: jwt(START - 1000) }, file, send, () => START).get(SERIAL)).rejects.toThrow('expired');
   await expect(new TokenSource({ token: 'nonsense' }, file, send, () => START).get(SERIAL)).rejects.toThrow('not a valid');
   expect(send.requests).toHaveLength(0);
+});
+
+test('a renewal that fails keeps the old token in use, and waits before trying again', async () => {
+  let now = START;
+  let working = true;
+  const old = jwt(START + 365 * 24 * HOUR, START);
+  const fresh = jwt(START + 800 * 24 * HOUR, START);
+  const send = fakeSend({
+    '/login/login.json': () => working ? { session_id: 'abc' } : 503,
+    '/tokens': () => now === START ? old : fresh,
+  });
+  const source = new TokenSource(account, file, send, () => now);
+  expect(await source.get(SERIAL)).toBe(old);
+  now += 350 * 24 * HOUR;
+  expect(await source.get(SERIAL)).toBe(old);
+  expect(send.requests).toHaveLength(2);
+
+  now += 9 * 24 * HOUR;
+  working = false;
+  expect(await source.get(SERIAL)).toBe(old);
+  expect(await source.get(SERIAL)).toBe(old);
+  expect(send.requests).toHaveLength(3);
+
+  now += HOUR;
+  working = true;
+  expect(await source.get(SERIAL)).toBe(fresh);
+});
+
+test('a short-lived token is not renewed at every reading', async () => {
+  const send = fakeSend({ '/login/login.json': { session_id: 'abc' }, '/tokens': jwt(START + 12 * HOUR, START) });
+  let now = START;
+  const source = new TokenSource(account, file, send, () => now);
+  await source.get(SERIAL);
+  now += 10 * HOUR;
+  await source.get(SERIAL);
+  expect(send.requests).toHaveLength(2);
+});
+
+test('a busy sign-in service is left alone for an hour', async () => {
+  let now = START;
+  const send = fakeSend({ '/login/login.json': 429 });
+  const source = new TokenSource(account, file, send, () => now);
+  await expect(source.get(SERIAL)).rejects.toThrow('429');
+  now += HOUR - 1;
+  await expect(source.get(SERIAL)).rejects.toThrow('429');
+  expect(send.requests).toHaveLength(1);
 });

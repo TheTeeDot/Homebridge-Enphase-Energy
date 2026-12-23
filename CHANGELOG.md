@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.2.1 - 2026-12-24
+
+Fixes from a full review of the code. There is nothing to do in Apple Home after updating.
+
+### Fixed
+- If the energy totals can't be saved, such as on a full disk, the tiles keep updating instead of freezing on old numbers.
+- One bad reply from the batteries no longer blanks House and Battery for up to an hour.
+- When a tile goes blank, the log now always says why, and says when the readings are back.
+- A damaged totals file no longer resets the energy totals without a word. A backup copy is kept and used instead.
+- A single false meter reading no longer adds energy that was never used.
+- A problem with one tile no longer stops the others from updating.
+- The Enphase access token is renewed days before it runs out, and the old one stays in use if Enphase can't be reached.
+- When Enphase's sign-in service is busy, the plugin waits up to an hour before trying again.
+
+### Security
+- The plugin remembers your Envoy's certificate and sends nothing to a device that shows a different one. If an Envoy firmware update changes it, the log gives a code to paste into the new **Envoy certificate code** setting.
+- A crafted reply from a fake Envoy can no longer hang the plugin.
+- Releases are now built separately from the step that is allowed to publish to npm.
+
+### Changed
+- Totals are saved every 5 minutes and at shutdown instead of at every reading, which is kinder to SD cards.
+- The connection to the Envoy stays open between readings, if the Envoy allows it.
+- Live power is rounded to whole watts.
+
 ## 0.2.0 - 2026-12-24
 
 ### Added
