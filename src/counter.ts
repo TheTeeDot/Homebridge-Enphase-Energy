@@ -11,8 +11,8 @@ export interface CounterState {
   at: number;
 }
 
-/** More than any home could use or make, so a bigger rise is a bad reading. */
-const MAX_WATTS = 100_000;
+/** More than any home could use or make, so anything bigger is a bad reading. */
+export const MAX_WATTS = 100_000;
 const RISE_ALLOWANCE_WH = 5_000;
 /** A bigger rise, up to this much, is counted once a few readings agree: the clock may be wrong after a power cut. */
 const LARGE_RISE_WH = 100_000;

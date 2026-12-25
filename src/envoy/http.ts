@@ -24,8 +24,12 @@ const MAX_BYTES = 2_000_000;
 /** The Envoy had closed an idle connection, which only shows when it is next used. At most one is kept. */
 class StaleConnection extends Error {}
 
-/** For Enphase's website. Certificates are verified as usual. */
-export const send: Send = (request) => exchange(request);
+/**
+ * For Enphase's website, which gets the password. Its certificate is always verified: the agent is our own and says so,
+ * because another plugin or an environment variable can turn verification off for everything that relies on the defaults.
+ */
+const verifying = new https.Agent({ rejectUnauthorized: true });
+export const send: Send = (request) => exchange(request, verifying);
 
 /** For the Envoy. Connections are kept open between readings, and its certificate is checked before anything is sent. */
 export function envoySend(certificate: CertificateCheck): Send {
@@ -34,7 +38,11 @@ export function envoySend(certificate: CertificateCheck): Send {
   // Sessions aren't resumed, so that every connection shows its certificate.
   const secure = new https.Agent({ ...options, maxCachedSessions: 0, rejectUnauthorized: false });
   return async (request) => {
-    const once = () => request.url.startsWith('https:') ? exchange(request, secure, certificate) : exchange(request, plain);
+    const isSecure = request.url.startsWith('https:');
+    if (!isSecure) {
+      await certificate.allowInsecure();
+    }
+    const once = () => isSecure ? exchange(request, secure, certificate) : exchange(request, plain);
     try {
       return await once();
     } catch (error) {

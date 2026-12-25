@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.2 - 2026-12-25
+
+Security fixes. There is nothing to do in Apple Home after updating.
+
+### Security
+- Enphase's certificate is always checked before your password is sent. Before, another plugin or a setting that turned off certificate checks for all of Homebridge turned them off here too.
+- Once the plugin has used a secure connection to your Envoy, it no longer falls back to an unsecured one, which could be used to show false readings.
+- Impossible power readings, above 100 kW, are ignored. One absurd battery reading could ruin the energy totals for good.
+- Text from the Envoy is cleaned and shortened before it is logged, so a fake Envoy can't add fake lines or flood the log.
+
 ## 0.2.1 - 2026-12-24
 
 Fixes from a full review of the code. There is nothing to do in Apple Home after updating.

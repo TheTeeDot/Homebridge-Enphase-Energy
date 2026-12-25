@@ -86,11 +86,14 @@ Envoy firmware 7 and later needs a sign-in. If your Enphase account uses multi-f
 - The plugin only reads from the Envoy. It never changes its settings.
 - Your email and password go only to Enphase's sign-in service. The access token is saved in your Homebridge storage folder, in a file only Homebridge's user can read.
 - Serial numbers, tokens and passwords are kept out of the log.
-- The Envoy uses a certificate it made itself, which nobody else can vouch for. The plugin remembers the first one it sees and sends nothing to a device that shows a different one.
+- The Envoy uses a certificate it made itself, which nobody else can vouch for. The plugin remembers the first one it sees and sends nothing to a device that shows a different one. After that it also refuses unsecured connections.
+- Enphase's own certificate is always checked before your password is sent, even if certificate checks are turned off for the rest of Homebridge.
 
 ### If the Envoy's certificate changes
 
 This can happen after a firmware update, or when the Envoy is replaced. The tiles go blank and the log gives a code. If you know why it changed, paste the code into **Envoy certificate code** in the settings and restart. If you don't, check that the address still belongs to your Envoy first.
+
+If the log keeps saying that the Envoy refuses secure connections, and you are sure that yours only offers unsecured ones now, clear the certificate code setting, delete `homebridge-enphase-energy/certificate.json` from the Homebridge storage folder and restart.
 
 ## Development
 

@@ -33,6 +33,14 @@ export class CertificateCheck {
     }
   }
 
+  /** Throws if the Envoy has used a secure connection before. Otherwise, blocking that one would get around the check. */
+  async allowInsecure(): Promise<void> {
+    await (this.loading ??= this.load());
+    if (this.known !== undefined || this.accepted !== undefined) {
+      throw new Error('The Envoy is refusing secure connections. It may be restarting. It has used them before, so an insecure one was not tried.');
+    }
+  }
+
   /** Called once the device has answered like an Envoy, so that a mistyped address is not remembered. */
   async remember(): Promise<void> {
     if (this.known !== undefined && !this.saved) {
