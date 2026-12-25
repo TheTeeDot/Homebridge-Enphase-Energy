@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { X509Certificate } from 'node:crypto';
 import { mkdtempSync, readFileSync } from 'node:fs';
 import { mkdtemp } from 'node:fs/promises';
+import http from 'node:http';
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -126,4 +127,41 @@ test('a device that answers before it has been checked is not believed', async (
   server.on('secureConnection', (socket) => socket.write('HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nfake'));
   const slow = { check: () => new Promise<void>((resolve) => setTimeout(resolve, 100)) } as unknown as CertificateCheck;
   await expect(envoySend(slow)({ url })).rejects.toThrow('before anything was asked');
+});
+
+test('the strict sender stays strict when verification is turned off for all of Homebridge', async () => {
+  const { url, seen } = await serve();
+  const before = https.globalAgent.options.rejectUnauthorized;
+  process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
+  https.globalAgent.options.rejectUnauthorized = false;
+  try {
+    await expect(send({ url, method: 'POST', body: 'password' })).rejects.toThrow('self-signed');
+  } finally {
+    delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    https.globalAgent.options.rejectUnauthorized = before;
+  }
+  expect(seen.requests).toHaveLength(0);
+});
+
+test('an insecure connection is only used if the Envoy has never had a secure one', async () => {
+  let requests = 0;
+  const server = http.createServer((_request, response) => {
+    requests += 1;
+    response.end('ok');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  try {
+    expect((await envoySend(new CertificateCheck(file, 'envoy'))({ url })).body).toBe('ok');
+    await expect(envoySend(new CertificateCheck(file, 'envoy', 'abc'))({ url })).rejects.toThrow('refusing secure');
+
+    const first = new CertificateCheck(file, 'envoy');
+    await first.check('aaa');
+    await first.remember();
+    await expect(envoySend(new CertificateCheck(file, 'envoy'))({ url })).rejects.toThrow('refusing secure');
+    expect(requests).toBe(1);
+  } finally {
+    server.close();
+    server.closeAllConnections();
+  }
 });

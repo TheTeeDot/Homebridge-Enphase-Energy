@@ -133,3 +133,25 @@ test('a crafted reply full of spaces does not hold up Homebridge', async () => {
   await expect(new EnvoyClient('envoy.local', tokens(), send).read()).rejects.toThrow('not like an Envoy');
   expect(performance.now() - started).toBeLessThan(1000);
 });
+
+test('impossible power is a missing reading, not a real one', async () => {
+  const absurd = readings.map((reading) => ({ ...reading, activePower: 1e9 }));
+  const result = await new EnvoyClient('envoy.local', tokens(), fakeSend({
+    ...metered, '/ivp/meters/readings': absurd, '/ivp/ensemble/power': { devices: [{ real_power_mw: -1.7e308 }, { real_power_mw: -1.7e308 }] },
+  })).read();
+  expect(result).toEqual({ grid: undefined, solar: undefined, battery: undefined });
+});
+
+test('text from the Envoy cannot fake log lines, control a terminal or flood the log', async () => {
+  const onConnect = vi.fn();
+  await new EnvoyClient('envoy.local', tokens(), fakeSend({
+    ...metered,
+    '/info': '<sn>1</sn><software>D8\n[Homebridge] fake \u001b[2J\u202e</software>',
+    '/ivp/meters': Array.from({ length: 5000 }, () => ({ ...meters[0], meteringStatus: `bad\r\n${'x'.repeat(5000)}` })),
+  }), { onConnect }).read().catch(() => undefined);
+  const { firmware, meters: found } = onConnect.mock.calls[0]![0];
+  expect(firmware).toBe('D8 [Homebridge] fake [2J');
+  expect(found.length).toBeLessThan(50);
+  expect(found[0].status).toMatch(/^bad x+$/);
+  expect(found[0].status.length).toBeLessThan(100);
+});

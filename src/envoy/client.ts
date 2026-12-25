@@ -1,3 +1,4 @@
+import { MAX_WATTS } from '../counter.js';
 import type { TokenSource } from './auth.js';
 import type { Send } from './http.js';
 
@@ -54,6 +55,8 @@ interface Connection extends EnvoyInfo {
 const METERS_REFRESH = 3_600_000;
 /** Believe that there are no batteries after this many replies in a row say so. */
 const NO_BATTERY_REPLIES = 3;
+/** Far more than an Envoy has. */
+const MAX_METERS = 20;
 
 export interface ClientOptions {
   /** Whether to read the batteries at all. */
@@ -78,14 +81,23 @@ function numbers<K extends string>(value: unknown, ...keys: K[]): Record<K, numb
   return keys.every((key) => Number.isFinite(source[key])) ? source as Record<K, number> : undefined;
 }
 
+function possible(watts: number): boolean {
+  return Math.abs(watts) <= MAX_WATTS;
+}
+
+/** Text from the Envoy ends up in the log, so it must not be able to fake lines, control a terminal or fill the disk. */
+function printable(text: string): string {
+  return text.replace(/[\p{C}\p{Z}]+/gu, ' ').trim().slice(0, 60);
+}
+
 export function parseMeters(value: unknown): Meter[] {
-  return (Array.isArray(value) ? value : []).map(record)
+  return (Array.isArray(value) ? value : []).slice(0, MAX_METERS).map(record)
     .filter((meter) => typeof meter.eid === 'number' && typeof meter.measurementType === 'string')
     .map((meter) => ({
       eid: meter.eid as number,
-      type: meter.measurementType as string,
+      type: printable(meter.measurementType as string),
       enabled: meter.state === 'enabled',
-      status: typeof meter.meteringStatus === 'string' ? meter.meteringStatus : 'normal',
+      status: typeof meter.meteringStatus === 'string' ? printable(meter.meteringStatus) : 'normal',
     }));
 }
 
@@ -118,7 +130,7 @@ export class EnvoyClient {
       const get = (meter: Meter | undefined) => meter && numbers(
         readings.find((reading) => reading.eid === meter.eid), 'activePower', 'actEnergyDlvd', 'actEnergyRcvd');
       const grid = get(gridMeter);
-      if (grid) {
+      if (grid && possible(grid.activePower)) {
         result.grid = {
           source: `${serial}:meter`,
           watts: grid.activePower,
@@ -127,7 +139,7 @@ export class EnvoyClient {
         };
       }
       const solar = get(solarMeter);
-      if (solar) {
+      if (solar && possible(solar.activePower)) {
         // The meter shows a few watts of the panels' own use at night. That is not production.
         result.solar = { source: `${serial}:meter`, watts: Math.max(0, solar.activePower), producedWh: solar.actEnergyDlvd };
       }
@@ -135,7 +147,7 @@ export class EnvoyClient {
     if (!solarMeter) {
       // Without a production meter, the Envoy adds up what the microinverters report.
       const total = numbers(await this.json(connection, '/api/v1/production'), 'wattsNow', 'wattHoursLifetime');
-      if (total) {
+      if (total && possible(total.wattsNow)) {
         result.solar = { source: `${serial}:inverters`, watts: Math.max(0, total.wattsNow), producedWh: total.wattHoursLifetime };
       }
     }
@@ -176,6 +188,10 @@ export class EnvoyClient {
     this.noBatteryReplies = 0;
     // The Envoy counts discharging as positive.
     const discharging = powers.reduce((sum, power) => sum + power!.real_power_mw, 0) / 1000;
+    // Battery energy is added up from this, so one absurd figure would spoil the totals for good.
+    if (!possible(discharging)) {
+      return undefined;
+    }
     return { watts: discharging === 0 ? 0 : -discharging };
   }
 
@@ -191,7 +207,7 @@ export class EnvoyClient {
     const connection: Connection = {
       base,
       serial,
-      firmware: tag(xml, 'software') ?? 'unknown',
+      firmware: printable(tag(xml, 'software') ?? 'unknown'),
       needsToken: tag(xml, 'web-tokens') === 'true',
       meters: [],
       metersReadAt: this.now(),
